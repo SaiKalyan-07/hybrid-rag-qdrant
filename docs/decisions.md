@@ -67,6 +67,7 @@ A short log of the choices made while building this project, and why.
   - Inside a cell, math and code are kept (as inline code), and a bulleted list becomes `: first; second`, so a label and its list stay readable.
   - Captions are kept as a `Table: ...` line before the table or list.
   - Every dropped or listed table is printed with its article, section, caption, size and reason. With this rule, 44 tables are dropped (41 bit layouts and 3 B-tree node layouts) and 23 are converted to lists.
+- **Ruff skips `data/`.** Ruff also formats Python code blocks inside Markdown, which would rewrite code quoted from the pinned revisions. The corpus must stay byte-for-byte what the fetch script produced, so `data/` is in Ruff's `extend-exclude`.
 - **Checks on every run.** Each article must start with a `#` title, have at least one `##` heading, have no `[n]` marker outside code, and meet the output format above. A problem makes the run fail.
 - **Licence and attribution.** The article text is CC BY-SA 4.0; the repository's MIT licence covers the code only. The fetch script writes `data/SOURCES.md` from the manifest on every run. For each article it lists the title, the permanent revision link, the revision date, the history page (which lists the authors), the fetch date and the licence, and it states that the text was modified and how. `data/LICENSE` says the licence applies to the article text only and links to the official legal code; it does not copy the legal code.
 
