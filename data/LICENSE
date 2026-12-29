@@ -1,0 +1,22 @@
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+
+Scope
+-----
+This licence applies only to the article text in data/articles/. That text is
+adapted from articles on the English Wikipedia (https://en.wikipedia.org/), written
+by Wikipedia contributors, and licensed by them under CC BY-SA 4.0. The adapted
+text is shared under the same licence.
+
+Everything else in this repository, including all code, is licensed under the MIT
+License in the LICENSE file at the root of the repository.
+
+Attribution and changes
+-----------------------
+data/SOURCES.md lists, for every article, its title, the exact revision used, a
+link to that revision, a link to its history page (which lists the authors), the
+date it was fetched, and the changes that were made to the text.
+
+Licence text
+------------
+Summary: https://creativecommons.org/licenses/by-sa/4.0/
+Legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode
