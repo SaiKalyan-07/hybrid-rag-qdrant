@@ -130,6 +130,10 @@ Table: Header fields
 |---|---|
 | 0 | Source \\| port |
 | 0 | Destination port |
+
+Table: Big table
+
+- 1: a; 2: b; 3: c; 4: d; 5: e; 6: f; 7: g
 """
 
 
@@ -148,25 +152,142 @@ def test_output_passes_its_own_checks() -> None:
     assert fa.check_markdown(fa.convert(SAMPLE, "Sample").markdown) == []
 
 
-def test_dropped_tables_are_reported_with_section_caption_and_size() -> None:
-    dropped = fa.convert(SAMPLE, "Sample").dropped_tables
-    assert dropped == [
-        fa.DroppedTable("Design", "Big table", 2, 7, "more than 6 columns"),
-        fa.DroppedTable("Design", "", 1, 1, "not a wikitable"),
+def test_tables_are_reported_with_section_caption_and_size() -> None:
+    result = fa.convert(SAMPLE, "Sample")
+    assert result.dropped_tables == [
+        fa.TableReport("Design", "", 1, 1, "layout table without a header row"),
+    ]
+    assert result.listed_tables == [
+        fa.TableReport("Design", "Big table", 2, 7, "more than 6 columns"),
     ]
 
 
-@pytest.mark.parametrize(
-    ("rows", "cell", "reason"),
-    [(22, "x", "more than 20 body rows"), (2, "y" * 301, "a cell over 300 characters")],
-)
-def test_long_tables_are_dropped(rows: int, cell: str, reason: str) -> None:
-    body = "".join(f"<tr><td>{cell}</td></tr>" for _ in range(rows))
-    html = parsoid(f'<h2>Data</h2><table class="wikitable"><tr><th>H</th></tr>{body}</table>')
+def test_long_table_becomes_one_item_per_row_in_order() -> None:
+    body = "".join(f"<tr><td>{i}</td><td>v{i}</td></tr>" for i in range(22))
+    html = parsoid(
+        f'<h2>Data</h2><table class="wikitable"><tr><th>Code</th><th>Name</th></tr>{body}</table>'
+    )
     result = fa.convert(html, "T")
     assert "|" not in result.markdown
-    assert result.dropped_tables[0].reason == reason
-    assert result.dropped_tables[0].section == "Data"
+    assert "- Code: 0; Name: v0\n- Code: 1; Name: v1\n" in result.markdown
+    assert result.markdown.index("Code: 9;") < result.markdown.index("Code: 10;")
+    assert result.listed_tables[0].reason == "more than 20 body rows"
+    assert result.listed_tables[0].section == "Data"
+
+
+def test_long_cell_without_header_row_uses_first_cell_as_label() -> None:
+    """Like NAT types: two columns, no header row, one long description."""
+    long_text = "Once mapped, any packets are sent through the same port. " * 6
+    html = parsoid(
+        '<h2>Types</h2><table class="wikitable"><caption>NAT types</caption>'
+        f"<tr><td>Full cone NAT</td><td>{long_text}</td></tr>"
+        "<tr><td>Restricted cone NAT</td><td>Short text.</td></tr></table>"
+    )
+    result = fa.convert(html, "T")
+    assert (
+        f"Table: NAT types\n\n- Full cone NAT: {long_text.strip()}\n"
+        "- Restricted cone NAT: Short text.\n"
+    ) in result.markdown
+    assert result.listed_tables[0].reason == "a cell over 300 characters"
+
+
+def test_multi_row_headers_become_one_key_per_column_and_empty_cells_are_skipped() -> None:
+    html = parsoid(
+        '<h2>Ciphers</h2><table class="wikitable">'
+        '<tr><th rowspan="2">Cipher</th><th colspan="6">Protocol version</th><th rowspan="2">Status</th></tr>'
+        "<tr><th>SSL 2.0</th><th>SSL 3.0</th><th>TLS 1.0</th><th>TLS 1.1</th><th>TLS 1.2</th><th>TLS 1.3</th></tr>"
+        '<tr><th>AES GCM</th><td></td><td></td><td></td><td></td><td>Secure</td><td>Secure</td><td rowspan="2">Defined</td></tr>'
+        "<tr><th>RC4</th><td>Insecure</td><td>Insecure</td><td>Insecure</td><td>Insecure</td><td>Insecure</td><td>n/a</td></tr>"
+        "</table>"
+    )
+    markdown = fa.convert(html, "T").markdown
+    assert (
+        "- Cipher: AES GCM; Protocol version / TLS 1.2: Secure; "
+        "Protocol version / TLS 1.3: Secure; Status: Defined\n"
+        "- Cipher: RC4; Protocol version / SSL 2.0: Insecure; Protocol version / SSL 3.0: Insecure; "
+        "Protocol version / TLS 1.0: Insecure; Protocol version / TLS 1.1: Insecure; "
+        "Protocol version / TLS 1.2: Insecure; Protocol version / TLS 1.3: n/a; Status: Defined\n"
+    ) in markdown
+
+
+def test_non_wikitable_with_header_row_keeps_code_and_timeline() -> None:
+    """Like the isolation examples: each statement stays tied to its transaction, in order."""
+    sql = '<div class="mw-highlight mw-highlight-lang-sql"><pre>BEGIN;\nSELECT age FROM users;\n</pre></div>'
+    html = parsoid(
+        "<h2>Dirty reads</h2><table><tr><th>Transaction 1</th><th>Transaction 2</th></tr>"
+        f"<tr><td>{sql}</td><td></td></tr>"
+        f"<tr><td></td><td>{sql.replace('SELECT age FROM users', 'UPDATE users SET age = 21')}</td></tr>"
+        "</table>"
+    )
+    result = fa.convert(html, "T")
+    assert (
+        "- Transaction 1:\n\n  ```sql\n  BEGIN;\n  SELECT age FROM users;\n  ```\n\n"
+        "- Transaction 2:\n\n  ```sql\n  BEGIN;\n  UPDATE users SET age = 21;\n  ```\n"
+    ) in result.markdown
+    assert result.listed_tables[0].reason == "multi-line code in a cell"
+    assert fa.check_markdown(result.markdown) == []
+
+
+def test_list_inside_a_cell_follows_its_label_after_a_colon() -> None:
+    """Like NAT types: the name and a bulleted list share one cell; the other cell is an image."""
+    html = parsoid(
+        '<h2>S</h2><table class="wikitable"><caption>NAT types</caption>'
+        "<tr><td><b>Full Cone NAT</b>, or NAT 1<ul><li>Mapped once.</li><li>Any host can send</li>"
+        "<li>last</li></ul></td>"
+        '<td><figure typeof="mw:File"><img/></figure></td></tr>'
+        "<tr><td><ul><li>Only a list</li></ul></td><td></td></tr></table>"
+    )
+    markdown = fa.convert(html, "T").markdown
+    assert "| Full Cone NAT, or NAT 1: Mapped once. Any host can send; last |  |" in markdown
+    assert "| Only a list |  |" in markdown
+
+
+def test_math_and_inline_code_in_cells_are_kept() -> None:
+    math = (
+        '<math class="mwe-math-element" data-mw=\'{"name":"math","attrs":{},'
+        '"body":{"extsrc":"O(\\\\log n)"}}\'><mi>O</mi></math>'
+    )
+    html = parsoid(
+        '<h2>S</h2><table class="wikitable"><tr><th>Operation</th><th>Cost</th></tr>'
+        f"<tr><td><code>find(k)</code></td><td>{math}</td></tr></table>"
+    )
+    assert "| `find(k)` | `O(\\log n)` |" in fa.convert(html, "T").markdown
+
+
+def test_layout_wrapper_table_is_unwrapped_and_inner_tables_converted() -> None:
+    inner = (
+        '<table class="wikitable"><caption>{name}</caption>'
+        "<tr><th>ID</th><th>Title</th></tr><tr><td>1</td><td>{title}</td></tr></table>"
+    )
+    html = parsoid(
+        "<h2>5NF</h2><table><tr>"
+        f"<td>{inner.format(name='Franchisee - Book', title='Learning SQL')}</td>"
+        f"<td>{inner.format(name='Store - Book', title='SQL Basics')}</td>"
+        "</tr></table>"
+    )
+    result = fa.convert(html, "T")
+    assert (
+        "Table: Franchisee - Book\n\n| ID | Title |\n|---|---|\n| 1 | Learning SQL |\n\n"
+        "Table: Store - Book\n\n| ID | Title |\n|---|---|\n| 1 | SQL Basics |\n"
+    ) in result.markdown
+    assert result.dropped_tables == [] and result.listed_tables == []
+
+
+@pytest.mark.parametrize(
+    ("columns", "caption", "reason"),
+    [(34, "UDP header format", "bit layout"), (3, "Leaf node structure", "layout diagram")],
+)
+def test_bit_layouts_and_layout_diagrams_are_dropped(
+    columns: int, caption: str, reason: str
+) -> None:
+    cells = "".join(f"<th>{i}</th>" for i in range(columns))
+    html = parsoid(
+        f'<h2>S</h2><table class="wikitable"><caption>{caption}</caption><tr>{cells}</tr>'
+        f"<tr>{cells.replace('th>', 'td>')}</tr></table>"
+    )
+    result = fa.convert(html, "T")
+    assert result.dropped_tables == [fa.TableReport("S", caption, 2, columns, reason)]
+    assert caption not in result.markdown
 
 
 def test_colspan_is_repeated_and_short_rows_are_padded() -> None:
@@ -177,12 +298,28 @@ def test_colspan_is_repeated_and_short_rows_are_padded() -> None:
     assert "| Both | Both | C |\n|---|---|---|\n| 1 |  |  |" in fa.convert(html, "T").markdown
 
 
-def test_nested_table_is_dropped() -> None:
+def test_table_nested_in_a_data_table_cell_is_flattened_into_the_cell() -> None:
     html = parsoid(
-        '<h2>S</h2><table class="wikitable"><tr><td><table><tr><td>x</td></tr></table>'
-        "</td></tr></table>"
+        '<h2>S</h2><table class="wikitable"><tr><th>Book</th><th>Subjects</th></tr>'
+        "<tr><td>Beginning MySQL</td><td><table><tr><td>MySQL</td></tr><tr><td>Database</td></tr>"
+        "</table></td></tr></table>"
     )
-    assert fa.convert(html, "T").dropped_tables[0].reason == "contains a nested table"
+    assert "| Beginning MySQL | MySQL, Database |" in fa.convert(html, "T").markdown
+
+
+def test_bold_footnote_label_left_under_a_table_is_dropped() -> None:
+    """Like TLS: `<p><b>Notes</b></p>` after a table whose footnotes were removed."""
+    html = parsoid(
+        '<h2>Cipher</h2><table class="wikitable"><tr><th>A</th></tr><tr><td>x</td></tr></table>'
+        "<p><b>Notes</b></p><dl><dt>References</dt></dl>"
+        "<p>Read the <b>Notes</b> below.</p><p><b>Notes</b> on usage follow.</p>"
+        "<p><b>Data integrity</b></p>"
+    )
+    markdown = fa.convert(html, "T").markdown
+    assert "\n\nNotes\n" not in markdown and "**References**" not in markdown
+    assert "Read the Notes below." in markdown  # running text is untouched
+    assert "Notes on usage follow." in markdown
+    assert "\n\nData integrity\n" in markdown  # other bold labels are kept
 
 
 def test_dropped_section_without_section_wrapper_stops_at_next_heading() -> None:
@@ -201,6 +338,35 @@ def test_block_math_becomes_its_own_paragraph() -> None:
         '<math alttext="{\\displaystyle x^{2}}"></math></span><p>After</p>'
     )
     assert "Text\n\n`x^{2}`\n\nAfter" in fa.convert(html, "T").markdown
+
+
+PARSOID_MATH = (
+    '<math class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math" '
+    'data-mw=\'{"name":"math","attrs":{ATTRS},"body":{"extsrc":"O(\\\\log n)"}}\'>'
+    "<mrow><mi>O</mi><mo>(</mo><mi>log</mi><mi>n</mi><mo>)</mo></mrow></math>"
+)
+
+
+def test_native_parsoid_math_uses_the_data_mw_source() -> None:
+    """Current Parsoid output: a bare <math> with the LaTeX only in data-mw."""
+    html = parsoid(f"<h2>S</h2><p>Search takes {PARSOID_MATH.replace('ATTRS', '')} time.</p>")
+    assert "Search takes `O(\\log n)` time." in fa.convert(html, "T").markdown
+
+
+def test_native_parsoid_block_math_is_its_own_paragraph() -> None:
+    math = PARSOID_MATH.replace("ATTRS", '"display":"block"')
+    html = parsoid(f"<h2>S</h2><p>Before</p><div>{math}</div><p>After</p>")
+    assert "Before\n\n`O(\\log n)`\n\nAfter" in fa.convert(html, "T").markdown
+
+
+def test_math_without_any_source_keeps_its_visible_text() -> None:
+    html = parsoid('<h2>S</h2><p>Cost <math class="mwe-math-element"><mi>n</mi></math>.</p>')
+    assert "Cost `n`." in fa.convert(html, "T").markdown
+
+
+def test_soft_hyphens_are_removed() -> None:
+    html = parsoid("<h2>S</h2><p>Sig\u00adnal\u00ading</p>")
+    assert "Signaling" in fa.convert(html, "T").markdown
 
 
 def test_paragraph_that_looks_like_markdown_syntax_is_escaped() -> None:
@@ -511,6 +677,37 @@ def test_manifest_round_trips_and_pinning_keeps_existing_pins(tmp_path: Path) ->
     )
     path.write_text(fa.dump_manifest(manifest), encoding="utf-8")
     assert fa.load_manifest(path) == manifest
+
+
+def test_sources_list_pinned_articles_with_permanent_and_history_links() -> None:
+    manifest = fa.Manifest(
+        "2026-12-22T00:00:00Z",
+        [
+            fa.Article(
+                "lock",
+                "Lock (computer science)",
+                "operating-systems",
+                7,
+                "2026-12-01T00:00:00Z",
+                "2026-12-29",
+            ),
+            fa.Article("tcp", "Transmission Control Protocol", "networking"),  # not pinned
+        ],
+    )
+    text = fa.render_sources(manifest)
+    assert text.startswith("# Sources\n") and text.endswith("|\n")
+    assert "CC BY-SA 4.0" in text and "The text was modified." in text
+    assert (
+        "| `operating-systems/lock.md` | Lock (computer science) | "
+        "[7](https://en.wikipedia.org/w/index.php?title=Lock_%28computer_science%29&oldid=7) | "
+        "2026-12-01 | "
+        "[history](https://en.wikipedia.org/w/index.php?title=Lock_%28computer_science%29&action=history) | "
+        "2026-12-29 | CC BY-SA 4.0 |"
+    ) in text
+    assert "Transmission Control Protocol" not in text
+    # Same output format as the articles (its [123](url) links are not reference markers).
+    assert all(line == line.rstrip() for line in text.split("\n"))
+    assert text.endswith("|\n") and not text.endswith("\n\n") and "\r" not in text
 
 
 def test_dumped_manifest_is_stable() -> None:

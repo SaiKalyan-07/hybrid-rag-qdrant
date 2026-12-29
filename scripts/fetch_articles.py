@@ -43,6 +43,7 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / "data" / "articles.toml"
 ARTICLES_DIR = ROOT / "data" / "articles"
+SOURCES_PATH = ROOT / "data" / "SOURCES.md"
 CACHE_DIR = ROOT / ".cache" / "wikipedia"
 
 HOST = "en.wikipedia.org"
@@ -61,6 +62,12 @@ RETRY_STATUSES = frozenset({429, 503})
 MAX_TABLE_COLUMNS = 6
 MAX_TABLE_BODY_ROWS = 20
 MAX_TABLE_CELL_CHARS = 300
+# Tables with this many columns are bit-layout diagrams (one column per bit): dropped.
+BIT_LAYOUT_MIN_COLUMNS = 32
+# Captions of layout-only diagrams drawn as tables (B-tree node layouts): dropped.
+LAYOUT_DIAGRAM_CAPTIONS = frozenset(
+    {"Internal node structure", "Internal node pointer structure", "Leaf node structure"}
+)
 
 DROP_SECTION_TITLES = frozenset(
     {
@@ -415,11 +422,60 @@ def pin_articles(
     return newly_pinned
 
 
+# --------------------------------------------------------------------------- sources
+
+LICENCE_NAME = "CC BY-SA 4.0"
+LICENCE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+
+
+def _page_url(title: str, **params: str) -> str:
+    query = urllib.parse.urlencode({"title": title.replace(" ", "_"), **params})
+    return f"https://{HOST}/w/index.php?{query}"
+
+
+def render_sources(manifest: Manifest) -> str:
+    """data/SOURCES.md: attribution for every pinned article, built from the manifest."""
+    lines = [
+        "# Sources",
+        "",
+        "The files in `data/articles/` are adapted from articles on the English Wikipedia",
+        f"(<https://{HOST}/>), written by Wikipedia contributors and licensed under",
+        f"[{LICENCE_NAME}]({LICENCE_URL}). Each file comes from the pinned revision listed",
+        "below. The authors of each article are listed on its history page.",
+        "",
+        "**The text was modified.** It was converted from HTML to Markdown. References,",
+        "citation markers, infoboxes, navigation boxes, hatnotes, images and captions,",
+        "bit-layout and other layout-only diagrams, and the See also, Notes, References,",
+        "Further reading and External links sections were removed. Tables that are too large",
+        "for a Markdown table were converted to lists with one item per row, keyed by the",
+        "column headers. Mathematical formulas were replaced by their LaTeX source.",
+        "",
+        "The modified text is shared under the same licence; see [LICENSE](LICENSE).",
+        "This licence applies to the article text only. The code in this repository is MIT",
+        "licensed (see the repository's root `LICENSE`).",
+        "",
+        "| File | Article | Revision | Revision date | History | Fetched | Licence |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for a in manifest.articles:
+        if not a.pinned:
+            continue
+        revision = f"[{a.revision}]({_page_url(a.title, oldid=str(a.revision))})"
+        history = f"[history]({_page_url(a.title, action='history')})"
+        lines.append(
+            f"| `{a.subject}/{a.id}.md` | {a.title} | {revision} | "
+            f"{str(a.revision_timestamp)[:10]} | {history} | {a.fetched} | {LICENCE_NAME} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
 # ------------------------------------------------------------------------- converter
 
 
 @dataclass(frozen=True)
-class DroppedTable:
+class TableReport:
+    """A table that was dropped, or converted to a list, and why."""
+
     section: str
     caption: str
     rows: int
@@ -430,7 +486,15 @@ class DroppedTable:
 @dataclass
 class Conversion:
     markdown: str
-    dropped_tables: list[DroppedTable]
+    dropped_tables: list[TableReport]
+    listed_tables: list[TableReport] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Cell:
+    text: str  # inline Markdown, not yet escaped for pipe tables
+    header: bool = False
+    code: tuple[str, str] | None = None  # (language, code) of a multi-line code block
 
 
 def convert(html: str, title: str) -> Conversion:
@@ -442,26 +506,54 @@ def convert(html: str, title: str) -> Conversion:
         if not element.decomposed:
             element.decompose()
     _drop_sections(body)
+    _drop_footnote_labels(body)
     converter = _Converter()
     blocks = [b.strip("\n") for b in converter.blocks(body)]
     text = "\n\n".join([f"# {_clean(title)}", *[b for b in blocks if b]])
     text = "\n".join(line.rstrip() for line in text.split("\n"))
-    return Conversion(text.strip("\n") + "\n", converter.dropped)
+    return Conversion(text.strip("\n") + "\n", converter.dropped, converter.listed)
 
 
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text.replace("\u00ad", "")).strip()
+
+
+def _math_data(element: Tag) -> dict[str, Any]:
+    """The Parsoid `data-mw` JSON of a math element ({} if absent or invalid)."""
+    for node in (element, element.find("math")):
+        if isinstance(node, Tag) and node.get("data-mw"):
+            try:
+                data = json.loads(str(node["data-mw"]))
+            except json.JSONDecodeError:
+                return {}
+            return data if isinstance(data, dict) else {}
+    return {}
 
 
 def _latex(element: Tag) -> str:
-    math = element if element.name == "math" else element.find("math")
-    alt = math.get("alttext") if isinstance(math, Tag) else None
-    if not alt:
+    """LaTeX source of a math element.
+
+    Tried in order: Parsoid's `data-mw` source, the MathML `alttext`, the fallback
+    image's `alt`, and last the visible MathML text, so a formula is never lost.
+    """
+    source = _math_data(element).get("body", {}).get("extsrc")
+    if not source:
+        math = element if element.name == "math" else element.find("math")
+        source = math.get("alttext") if isinstance(math, Tag) else None
+    if not source:
         img = element.find("img")
-        alt = img.get("alt") if isinstance(img, Tag) else None
-    latex = _clean(str(alt or ""))
+        source = img.get("alt") if isinstance(img, Tag) else None
+    latex = _clean(str(source or ""))
     match = re.fullmatch(r"\{\\(?:displaystyle|textstyle)\s*(.*)\}", latex, re.S)
-    return match.group(1).strip() if match else latex
+    if match:
+        latex = match.group(1).strip()
+    return latex or _clean(element.get_text())
+
+
+def _is_block_math(element: Tag) -> bool:
+    if "mwe-math-element-block" in (element.get("class") or []):
+        return True
+    return _math_data(element).get("attrs", {}).get("display") == "block"
 
 
 def _replace_math(soup: BeautifulSoup, body: Tag) -> None:
@@ -475,7 +567,7 @@ def _replace_math(soup: BeautifulSoup, body: Tag) -> None:
             continue
         code = soup.new_tag("code")
         code.string = latex
-        if "mwe-math-element-block" in (element.get("class") or []):
+        if _is_block_math(element):
             paragraph = soup.new_tag("p")
             paragraph.append(code)
             element.replace_with(paragraph)
@@ -485,6 +577,30 @@ def _replace_math(soup: BeautifulSoup, body: Tag) -> None:
 
 def _heading_title(heading: Tag) -> str:
     return _clean(heading.get_text()).lower()
+
+
+def _drop_footnote_labels(body: Tag) -> None:
+    """Remove a bold-only paragraph like `<p><b>Notes</b></p>` left under a table.
+
+    Such a label introduced footnotes that are removed with the references, so on
+    its own it is noise. Only a paragraph (or definition term) whose whole content
+    is one bold element naming a dropped section matches; running text never does.
+    """
+    for label in body.find_all(["p", "dt"]):
+        if label.decomposed:
+            continue
+        children = [
+            c
+            for c in label.children
+            if isinstance(c, Tag) or (type(c) is NavigableString and c.strip())
+        ]
+        if len(children) != 1:
+            continue
+        only = children[0]
+        is_bold = isinstance(only, Tag) and only.name in ("b", "strong")
+        is_plain_term = label.name == "dt" and not isinstance(only, Tag)  # dt renders bold
+        if (is_bold or is_plain_term) and _heading_title(label) in DROP_SECTION_TITLES:
+            label.decompose()
 
 
 def _drop_sections(body: Tag) -> None:
@@ -506,6 +622,37 @@ def _drop_sections(body: Tag) -> None:
                 break
             sibling.extract()
             sibling = following
+
+
+def _is_highlight(node: Tag) -> bool:
+    return node.name == "div" and "mw-highlight" in (node.get("class") or [])
+
+
+def _highlight_language(node: Tag) -> str:
+    language = re.search(r"mw-highlight-lang-([\w+#-]+)", " ".join(node.get("class") or []))
+    return language.group(1) if language else ""
+
+
+def _code_text(pre: Tag) -> str:
+    """Text of a code block: line endings normalised, trailing spaces and blank edges removed."""
+    text = pre.get_text().replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _fenced(code: str, language: str) -> str:
+    fence = "```"
+    while fence in code:
+        fence += "`"
+    return f"{fence}{language}\n{code}\n{fence}"
+
+
+def _pipe_row(texts: list[str]) -> str:
+    return "| " + " | ".join(text.replace("|", "\\|") for text in texts) + " |"
 
 
 def _code_span(text: str) -> str:
@@ -532,15 +679,31 @@ def _span(cell: Tag, name: str) -> int:
 
 class _Converter:
     def __init__(self) -> None:
-        self.dropped: list[DroppedTable] = []
+        self.dropped: list[TableReport] = []
+        self.listed: list[TableReport] = []
         self.section: list[str] = []
 
     # --- inline
 
     def inline(self, node: Tag) -> str:
         name = node.name
-        if name in CODE_TAGS:
+        if name in CODE_TAGS or name == "pre" or _is_highlight(node):
             return _code_span(node.get_text())
+        if name in ("ul", "ol"):  # a list inside a table cell: ": first; second"
+            items = [_clean(self.inline(li)) for li in node.find_all("li", recursive=False)]
+            joined = ""
+            for item in (i for i in items if i):
+                if joined:
+                    joined += " " if joined[-1] in ".!?;:" else "; "
+                joined += item
+            return f": {joined} " if joined else ""
+        if name == "table":  # a table inside a table cell: its cell texts, comma-separated
+            cells = [
+                _clean(self.inline_children(cell))
+                for cell in node.find_all(["th", "td"])
+                if cell.find_parent("table") is node
+            ]
+            return " " + ", ".join(c for c in cells if c) + " "
         if name == "br":
             return " "
         if name in ("sup", "sub"):
@@ -612,12 +775,10 @@ class _Converter:
             out = self.blocks(node)
             self.section = saved
             return out
-        if name == "div" and "mw-highlight" in (node.get("class") or []):
+        if _is_highlight(node):
             pre = node.find("pre")
             if isinstance(pre, Tag):
-                classes = " ".join(node.get("class") or [])
-                language = re.search(r"mw-highlight-lang-([\w+#-]+)", classes)
-                return self.code_block(pre, language.group(1) if language else "")
+                return self.code_block(pre, _highlight_language(node))
         return self.blocks(node)
 
     def heading(self, node: Tag) -> list[str]:
@@ -633,19 +794,8 @@ class _Converter:
         return [f"**{text}**"]
 
     def code_block(self, pre: Tag, language: str) -> list[str]:
-        text = pre.get_text().replace("\r\n", "\n").replace("\r", "\n")
-        lines = [line.rstrip() for line in text.split("\n")]
-        while lines and not lines[0]:
-            lines.pop(0)
-        while lines and not lines[-1]:
-            lines.pop()
-        if not lines:
-            return []
-        code = "\n".join(lines)
-        fence = "```"
-        while fence in code:
-            fence += "`"
-        return [f"{fence}{language}\n{code}\n{fence}"]
+        code = _code_text(pre)
+        return [_fenced(code, language)] if code else []
 
     def list_block(self, node: Tag, indent: str) -> str:
         ordered = node.name == "ol"
@@ -673,63 +823,163 @@ class _Converter:
         return "\n".join(lines)
 
     def table(self, node: Tag) -> list[str]:
+        """Render a table as a Markdown table, a list with one item per row, or nothing.
+
+        - A non-wikitable table that holds other tables is a layout wrapper: its cells
+          are rendered in order, so the tables inside are converted one by one.
+        - Bit layouts, layout-only diagrams and header-less layout tables are dropped.
+        - A data table that fits the size rule becomes a Markdown table; any other data
+          table becomes a list, one item per row, keyed by the column headers.
+        """
         caption_tag = node.find("caption", recursive=False)
         caption = _clean(self.inline_children(caption_tag)) if caption_tag else ""
+        is_wikitable = "wikitable" in (node.get("class") or [])
         rows = [tr for tr in node.find_all("tr") if tr.find_parent("table") is node]
+        has_inner_table = any(t.find_parent("table") is node for t in node.find_all("table"))
+        if has_inner_table and not is_wikitable:
+            return self.unwrap_table(rows, caption)
+
         grid = self.table_grid(rows)
         columns = max((len(row) for row in grid), default=0)
+        grid = [row + [_Cell("")] * (columns - len(row)) for row in grid]
+        header_rows = 0
+        while header_rows < len(grid) and all(cell.header for cell in grid[header_rows]):
+            header_rows += 1
+        if grid and header_rows == len(grid):  # all header cells: treat only the first as header
+            header_rows = 1
+        section = " > ".join(self.section) or "(lead)"
+
         reason = ""
-        if "wikitable" not in (node.get("class") or []):
-            reason = "not a wikitable"
-        elif node.find("table") is not None:
-            reason = "contains a nested table"
-        elif columns > MAX_TABLE_COLUMNS:
-            reason = f"more than {MAX_TABLE_COLUMNS} columns"
-        elif len(grid) - 1 > MAX_TABLE_BODY_ROWS:
-            reason = f"more than {MAX_TABLE_BODY_ROWS} body rows"
-        elif any(len(cell) > MAX_TABLE_CELL_CHARS for row in grid for cell in row):
-            reason = f"a cell over {MAX_TABLE_CELL_CHARS} characters"
+        if columns >= BIT_LAYOUT_MIN_COLUMNS:
+            reason = "bit layout"
+        elif caption in LAYOUT_DIAGRAM_CAPTIONS:
+            reason = "layout diagram"
+        elif not is_wikitable and header_rows == 0:
+            reason = "layout table without a header row"
         if reason:
-            section = " > ".join(self.section) or "(lead)"
-            self.dropped.append(DroppedTable(section, caption, len(grid), columns, reason))
+            self.dropped.append(TableReport(section, caption, len(grid), columns, reason))
             return []
         if not grid:
             return []
-        grid = [row + [""] * (columns - len(row)) for row in grid]
-        lines = ["| " + " | ".join(grid[0]) + " |", "|" + "|".join(["---"] * columns) + "|"]
-        lines += ["| " + " | ".join(row) + " |" for row in grid[1:]]
-        table = "\n".join(lines)
-        return [f"Table: {caption}", table] if caption else [table]
 
-    def table_grid(self, rows: list[Tag]) -> list[list[str]]:
-        """Cell texts row by row, with rowspan and colspan cells repeated."""
-        grid: list[list[str]] = []
-        carried: dict[int, tuple[int, str]] = {}  # column -> (rows left, text)
+        keys = self.column_keys(grid[:header_rows], columns)
+        body = grid[header_rows:] if header_rows else grid[1:]
+        too_big = ""
+        if columns > MAX_TABLE_COLUMNS:
+            too_big = f"more than {MAX_TABLE_COLUMNS} columns"
+        elif len(body) > MAX_TABLE_BODY_ROWS:
+            too_big = f"more than {MAX_TABLE_BODY_ROWS} body rows"
+        elif any(len(cell.text) > MAX_TABLE_CELL_CHARS for row in grid for cell in row):
+            too_big = f"a cell over {MAX_TABLE_CELL_CHARS} characters"
+        elif any(cell.code for row in grid for cell in row):
+            too_big = "multi-line code in a cell"
+        intro = [f"Table: {caption}"] if caption else []
+        if too_big:
+            self.listed.append(TableReport(section, caption, len(grid), columns, too_big))
+            items = self.table_items(keys if header_rows else None, grid[header_rows:])
+            return [*intro, items] if items else intro
+
+        header = keys if header_rows else [cell.text for cell in grid[0]]
+        lines = [_pipe_row(header), "|" + "|".join(["---"] * columns) + "|"]
+        lines += [_pipe_row([cell.text for cell in row]) for row in body]
+        return [*intro, "\n".join(lines)]
+
+    def unwrap_table(self, rows: list[Tag], caption: str) -> list[str]:
+        out = [f"Table: {caption}"] if caption else []
+        for tr in rows:
+            for cell in tr.find_all(["th", "td"], recursive=False):
+                out.extend(self.blocks(cell))
+        return out
+
+    @staticmethod
+    def column_keys(header_rows: list[list[_Cell]], columns: int) -> list[str]:
+        """One key per column, combining multi-row headers top-down ('Group / Name')."""
+        keys = []
+        for column in range(columns):
+            parts: list[str] = []
+            for row in header_rows:
+                text = row[column].text
+                if text and (not parts or parts[-1] != text):
+                    parts.append(text)
+            keys.append(" / ".join(parts))
+        return keys
+
+    @staticmethod
+    def table_items(keys: list[str] | None, rows: list[list[_Cell]]) -> str:
+        """One list item per row, in row order, skipping empty cells.
+
+        With headers: `- Key: value; Key: value`. Without: `- first: second; third`.
+        A multi-line code cell becomes a fenced block inside the item, after its key.
+        """
+        items = []
+        any_code = False
+        for row in rows:
+            labelled = []
+            code_cells = []
+            for column, cell in enumerate(row):
+                key = keys[column] if keys else ""
+                if cell.code:
+                    code_cells.append((key, cell.code))
+                elif cell.text:
+                    labelled.append(f"{key}: {cell.text}" if key else cell.text)
+            if keys is None and len(labelled) > 1:
+                line = f"{labelled[0]}: " + "; ".join(labelled[1:])
+            else:
+                line = "; ".join(labelled)
+            lines = [f"- {line}"] if line else []
+            for key, (language, code) in code_cells:
+                label = f"{key}:" if key else ""
+                if not lines:
+                    lines.append(f"- {label}".rstrip())
+                elif label:
+                    lines += ["", f"  {label}"]
+                lines.append("")
+                lines += [f"  {x}" if x else "" for x in _fenced(code, language).split("\n")]
+            if lines:
+                items.append("\n".join(lines))
+                any_code = any_code or bool(code_cells)
+        return ("\n\n" if any_code else "\n").join(items)
+
+    def table_cell(self, cell: Tag) -> _Cell:
+        code = None
+        pre = cell.find("pre")
+        if isinstance(pre, Tag) and "\n" in _code_text(pre):
+            highlight = pre.find_parent("div", class_="mw-highlight")
+            in_cell = isinstance(highlight, Tag) and highlight.find_parent(["td", "th"]) is cell
+            code = (_highlight_language(highlight) if in_cell else "", _code_text(pre))
+        text = _clean(self.inline_children(cell))
+        text = re.sub(r"^:\s*", "", re.sub(r"\s+:", ":", text))  # list-only cell: no lead ':'
+        return _Cell(text, header=cell.name == "th", code=code)
+
+    def table_grid(self, rows: list[Tag]) -> list[list[_Cell]]:
+        """Cells row by row, with rowspan and colspan cells repeated."""
+        grid: list[list[_Cell]] = []
+        carried: dict[int, tuple[int, _Cell]] = {}  # column -> (rows left, cell)
         for tr in rows:
             cells = iter(tr.find_all(["th", "td"], recursive=False))
-            row: list[str] = []
+            row: list[_Cell] = []
             column = 0
             while True:
                 if column in carried:
-                    left, text = carried.pop(column)
+                    left, value = carried.pop(column)
                     if left > 1:
-                        carried[column] = (left - 1, text)
-                    row.append(text)
+                        carried[column] = (left - 1, value)
+                    row.append(value)
                     column += 1
                     continue
                 cell = next(cells, None)
                 if cell is None:
                     if any(c > column for c in carried):
-                        row.append("")
+                        row.append(_Cell(""))
                         column += 1
                         continue
                     break
-                text = _clean(self.inline_children(cell)).replace("|", "\\|")
+                value = self.table_cell(cell)
                 rowspan = _span(cell, "rowspan")
                 for _ in range(_span(cell, "colspan")):
-                    row.append(text)
+                    row.append(value)
                     if rowspan > 1:
-                        carried[column] = (rowspan - 1, text)
+                        carried[column] = (rowspan - 1, value)
                     column += 1
             if row:
                 grid.append(row)
@@ -738,7 +988,7 @@ class _Converter:
 
 # ------------------------------------------------------------------------ validation
 
-_FENCED_CODE = re.compile(r"^(`{3,}|~{3,}).*?^\1[ \t]*$", re.M | re.S)
+_FENCED_CODE = re.compile(r"^[ ]*(`{3,}|~{3,}).*?^[ ]*\1[ \t]*$", re.M | re.S)
 _INLINE_CODE = re.compile(r"(`+).+?\1")
 _REF_MARKER = re.compile(r"\[\d+\]")
 
@@ -811,15 +1061,26 @@ def main(argv: list[str] | None = None) -> int:
             status = "written" if changed else "unchanged"
             rel = path.relative_to(ROOT).as_posix()
             print(f"{status:9} {rel} ({len(data):,} bytes, revision {article.revision}, {source})")
-            for table in result.dropped_tables:
-                print(
-                    f"  dropped table | {article.id} | section: {table.section} | "
-                    f"caption: {table.caption or '(none)'} | "
-                    f"{table.rows} rows x {table.columns} cols | {table.reason}"
-                )
+            for label, tables in (
+                ("dropped table", result.dropped_tables),
+                ("table as list", result.listed_tables),
+            ):
+                for table in tables:
+                    print(
+                        f"  {label} | {article.id} | section: {table.section} | "
+                        f"caption: {table.caption or '(none)'} | "
+                        f"{table.rows} rows x {table.columns} cols | {table.reason}"
+                    )
             for problem in check_markdown(result.markdown):
                 print(f"  PROBLEM: {problem}")
                 failures += 1
+
+        sources = render_sources(manifest).encode("utf-8")
+        if not SOURCES_PATH.is_file() or SOURCES_PATH.read_bytes() != sources:
+            SOURCES_PATH.write_bytes(sources)
+            print(f"written   {SOURCES_PATH.relative_to(ROOT).as_posix()}")
+        else:
+            print(f"unchanged {SOURCES_PATH.relative_to(ROOT).as_posix()}")
     except FetchError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
