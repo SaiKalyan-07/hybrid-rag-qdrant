@@ -16,6 +16,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "beautifulsoup4>=4.15.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
@@ -25,11 +26,14 @@ dev = [
 # Supply-chain cooldown: ignore any package file uploaded in the last 7 days.
 # The resolved cutoff is stored in uv.lock; it moves forward on `uv lock --upgrade`.
 exclude-newer = "7 days"
+# Keep soupsieve (pulled in by beautifulsoup4) on the reviewed 2.x line.
+constraint-dependencies = ["soupsieve<3"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = ["data"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]

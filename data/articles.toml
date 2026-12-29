@@ -1,0 +1,324 @@
+# Articles in the corpus, pinned to English Wikipedia revisions.
+# Written by scripts/fetch_articles.py --pin; a normal run never changes it.
+# cutoff: each article is pinned to the revision that was current at this time.
+cutoff = "2026-12-22T00:00:00Z"
+
+[[article]]
+id = "osi-model"
+title = "OSI model"
+subject = "networking"
+revision = 1384423801
+revision_timestamp = "2026-11-08T04:26:22Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "internet-protocol-suite"
+title = "Internet protocol suite"
+subject = "networking"
+revision = 1388386634
+revision_timestamp = "2026-11-27T23:55:42Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "tcp"
+title = "Transmission Control Protocol"
+subject = "networking"
+revision = 1390185319
+revision_timestamp = "2026-12-08T00:32:11Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "udp"
+title = "User Datagram Protocol"
+subject = "networking"
+revision = 1389628118
+revision_timestamp = "2026-12-04T20:29:16Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "ipv4"
+title = "IPv4"
+subject = "networking"
+revision = 1389643845
+revision_timestamp = "2026-12-04T22:10:58Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "ipv6"
+title = "IPv6"
+subject = "networking"
+revision = 1390177840
+revision_timestamp = "2026-12-07T23:48:38Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "dns"
+title = "Domain Name System"
+subject = "networking"
+revision = 1389644988
+revision_timestamp = "2026-12-04T22:18:47Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "http"
+title = "HTTP"
+subject = "networking"
+revision = 1387502762
+revision_timestamp = "2026-11-24T06:40:39Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "tls"
+title = "Transport Layer Security"
+subject = "networking"
+revision = 1391288363
+revision_timestamp = "2026-12-13T11:45:04Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "dhcp"
+title = "Dynamic Host Configuration Protocol"
+subject = "networking"
+revision = 1389075191
+revision_timestamp = "2026-12-01T17:44:09Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "nat"
+title = "Network address translation"
+subject = "networking"
+revision = 1391513559
+revision_timestamp = "2026-12-14T19:22:57Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "arp"
+title = "Address Resolution Protocol"
+subject = "networking"
+revision = 1391607684
+revision_timestamp = "2026-12-15T05:55:27Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "tcp-congestion-control"
+title = "TCP congestion control"
+subject = "networking"
+revision = 1388638366
+revision_timestamp = "2026-11-29T04:02:09Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "bgp"
+title = "Border Gateway Protocol"
+subject = "networking"
+revision = 1390931921
+revision_timestamp = "2026-12-11T14:30:33Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "process"
+title = "Process (computing)"
+subject = "operating-systems"
+revision = 1346273654
+revision_timestamp = "2026-03-30T23:32:54Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "thread"
+title = "Thread (computing)"
+subject = "operating-systems"
+revision = 1390936256
+revision_timestamp = "2026-12-11T14:59:38Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "scheduling"
+title = "Scheduling (computing)"
+subject = "operating-systems"
+revision = 1392362195
+revision_timestamp = "2026-12-19T08:40:47Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "context-switch"
+title = "Context switch"
+subject = "operating-systems"
+revision = 1389654425
+revision_timestamp = "2026-12-04T23:18:27Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "deadlock"
+title = "Deadlock (computer science)"
+subject = "operating-systems"
+revision = 1387195913
+revision_timestamp = "2026-11-23T00:17:01Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "lock"
+title = "Lock (computer science)"
+subject = "operating-systems"
+revision = 1382232757
+revision_timestamp = "2026-10-27T13:07:55Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "semaphore"
+title = "Semaphore (programming)"
+subject = "operating-systems"
+revision = 1385711276
+revision_timestamp = "2026-11-14T21:46:12Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "virtual-memory"
+title = "Virtual memory"
+subject = "operating-systems"
+revision = 1379030801
+revision_timestamp = "2026-10-07T13:56:31Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "memory-paging"
+title = "Memory paging"
+subject = "operating-systems"
+revision = 1384603601
+revision_timestamp = "2026-11-09T02:25:24Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "page-replacement"
+title = "Page replacement algorithm"
+subject = "operating-systems"
+revision = 1389957993
+revision_timestamp = "2026-12-06T18:54:39Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "cache"
+title = "Cache (computing)"
+subject = "operating-systems"
+revision = 1392104249
+revision_timestamp = "2026-12-17T19:05:03Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "file-system"
+title = "File system"
+subject = "operating-systems"
+revision = 1392489980
+revision_timestamp = "2026-12-20T06:05:11Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "system-call"
+title = "System call"
+subject = "operating-systems"
+revision = 1368321426
+revision_timestamp = "2026-08-08T10:46:28Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "relational-database"
+title = "Relational database"
+subject = "databases"
+revision = 1375508962
+revision_timestamp = "2026-09-18T06:12:01Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "sql"
+title = "SQL"
+subject = "databases"
+revision = 1391036956
+revision_timestamp = "2026-12-12T00:50:21Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "database-index"
+title = "Database index"
+subject = "databases"
+revision = 1386942346
+revision_timestamp = "2026-11-21T16:36:05Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "b-tree"
+title = "B-tree"
+subject = "databases"
+revision = 1385842661
+revision_timestamp = "2026-11-15T14:12:14Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "database-transaction"
+title = "Database transaction"
+subject = "databases"
+revision = 1367893426
+revision_timestamp = "2026-08-05T20:47:06Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "acid"
+title = "ACID"
+subject = "databases"
+revision = 1381669262
+revision_timestamp = "2026-10-24T01:07:16Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "isolation"
+title = "Isolation (database systems)"
+subject = "databases"
+revision = 1384880920
+revision_timestamp = "2026-11-10T16:06:52Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "concurrency-control"
+title = "Concurrency control"
+subject = "databases"
+revision = 1373785457
+revision_timestamp = "2026-09-07T22:53:48Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "two-phase-locking"
+title = "Two-phase locking"
+subject = "databases"
+revision = 1352360262
+revision_timestamp = "2026-05-03T19:24:32Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "mvcc"
+title = "Multiversion concurrency control"
+subject = "databases"
+revision = 1381199953
+revision_timestamp = "2026-10-20T16:58:46Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "database-normalization"
+title = "Database normalization"
+subject = "databases"
+revision = 1391943903
+revision_timestamp = "2026-12-16T22:16:25Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "write-ahead-logging"
+title = "Write-ahead logging"
+subject = "databases"
+revision = 1386715383
+revision_timestamp = "2026-11-20T03:27:16Z"
+fetched = "2026-12-29"
+
+[[article]]
+id = "cap-theorem"
+title = "CAP theorem"
+subject = "databases"
+revision = 1390089601
+revision_timestamp = "2026-12-07T11:57:03Z"
+fetched = "2026-12-29"
