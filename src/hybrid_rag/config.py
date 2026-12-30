@@ -15,6 +15,13 @@ from typing import Literal
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from hybrid_rag.embedding_models import (
+    DEFAULT_EMBEDDING_MODEL,
+    EMBEDDING_MODELS,
+    EmbeddingModelSpec,
+    get_embedding_model,
+)
+
 ENV_PREFIX = "HYBRID_RAG_"
 DEFAULT_ENV_FILE = Path(".env")
 
@@ -46,14 +53,20 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="wikipedia_cs", min_length=1)
 
-    # Models
-    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
+    # Models. The embedding model fixes its revision, vector size, tokenizer and
+    # query prefix (see embedding_models.py); it is used for indexing and queries.
+    embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1)
     gemini_model: str = Field(default="gemini-3.5-flash-lite", min_length=1)
     gemini_api_key: SecretStr | None = None
 
     # Chunking (token counts)
     chunk_size_tokens: int = Field(default=350, gt=0)
     chunk_overlap_tokens: int = Field(default=50, ge=0)
+    # Hard limit per chunk, special tokens included. At most the model's limit.
+    chunk_max_tokens: int = Field(default=512, gt=0)
+    # Sibling sections under one ## heading that are shorter than this are merged
+    # (only while the merged chunk fits the chunk size). 0 turns merging off.
+    chunk_merge_min_tokens: int = Field(default=100, ge=0)
 
     # Retrieval
     dense_candidates: int = Field(default=20, gt=0)
@@ -86,14 +99,37 @@ class Settings(BaseSettings):
             raise ValueError("must start with http:// or https://")
         return value.rstrip("/")
 
+    @field_validator("embedding_model")
+    @classmethod
+    def _check_embedding_model(cls, value: str) -> str:
+        if value not in EMBEDDING_MODELS:
+            raise ValueError(f"must be one of: {', '.join(sorted(EMBEDDING_MODELS))}")
+        return value
+
     @model_validator(mode="after")
-    def _check_overlap(self) -> Settings:
+    def _check_chunk_sizes(self) -> Settings:
         if self.chunk_overlap_tokens >= self.chunk_size_tokens:
             raise ValueError(
                 f"{env_name('chunk_overlap_tokens')} ({self.chunk_overlap_tokens}) must be "
                 f"smaller than {env_name('chunk_size_tokens')} ({self.chunk_size_tokens})"
             )
+        if self.chunk_size_tokens > self.chunk_max_tokens:
+            raise ValueError(
+                f"{env_name('chunk_size_tokens')} ({self.chunk_size_tokens}) must not be "
+                f"larger than {env_name('chunk_max_tokens')} ({self.chunk_max_tokens})"
+            )
+        model_limit = get_embedding_model(self.embedding_model).max_tokens
+        if self.chunk_max_tokens > model_limit:
+            raise ValueError(
+                f"{env_name('chunk_max_tokens')} ({self.chunk_max_tokens}) must not be "
+                f"larger than the embedding model's limit ({model_limit})"
+            )
         return self
+
+    @property
+    def embedding_spec(self) -> EmbeddingModelSpec:
+        """The pinned revision, vector size, tokenizer and query prefix of the model."""
+        return get_embedding_model(self.embedding_model)
 
     def require_gemini_api_key(self) -> str:
         """Return the Gemini API key, or raise a clear error if it is not set."""

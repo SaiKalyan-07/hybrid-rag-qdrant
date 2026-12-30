@@ -14,14 +14,26 @@ def test_defaults_match_the_agreed_values() -> None:
     assert s.qdrant_url == "http://localhost:6333"
     assert s.qdrant_api_key is None
     assert s.qdrant_collection == "wikipedia_cs"
-    assert s.embedding_model == "BAAI/bge-small-en-v1.5"
+    assert s.embedding_model == "snowflake/snowflake-arctic-embed-m"
     assert s.chunk_size_tokens == 350
-    assert 0 < s.chunk_overlap_tokens < s.chunk_size_tokens
+    assert s.chunk_overlap_tokens == 50
+    assert s.chunk_max_tokens == 512
+    assert s.chunk_merge_min_tokens == 100
     assert (s.dense_candidates, s.sparse_candidates) == (20, 20)
     assert s.rrf_k == 60
     assert s.top_k == 5
     assert s.bm25_avg_len is None
     assert s.gemini_api_key is None
+
+
+def test_embedding_model_fixes_revision_vector_size_tokenizer_and_query_prefix() -> None:
+    spec = load_settings(env_file=None).embedding_spec
+    assert spec.hf_repo == "Snowflake/snowflake-arctic-embed-m"
+    assert spec.revision == "fc74610d18462d218e312aa986ec5c8a75a98152"
+    assert spec.vector_size == 768
+    assert spec.max_tokens == 512
+    assert spec.tokenizer_file == "tokenizer.json"
+    assert spec.query_prefix == "Represent this sentence for searching relevant passages: "
 
 
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,6 +92,10 @@ def test_gemini_key_is_returned_when_set(monkeypatch: pytest.MonkeyPatch) -> Non
         ("HYBRID_RAG_TOP_K", "0", "HYBRID_RAG_TOP_K: Input should be greater than 0"),
         ("HYBRID_RAG_LOG_LEVEL", "loud", "HYBRID_RAG_LOG_LEVEL:"),
         ("HYBRID_RAG_CHUNK_OVERLAP_TOKENS", "400", "must be smaller than"),
+        ("HYBRID_RAG_CHUNK_SIZE_TOKENS", "600", "must not be larger than HYBRID_RAG_CHUNK_MAX"),
+        ("HYBRID_RAG_CHUNK_MAX_TOKENS", "1024", "larger than the embedding model's limit (512)"),
+        ("HYBRID_RAG_CHUNK_MERGE_MIN_TOKENS", "-1", "HYBRID_RAG_CHUNK_MERGE_MIN_TOKENS:"),
+        ("HYBRID_RAG_EMBEDDING_MODEL", "BAAI/bge-base", "HYBRID_RAG_EMBEDDING_MODEL: must be one"),
     ],
 )
 def test_invalid_or_empty_values_give_a_clear_error(
