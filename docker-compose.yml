@@ -1,0 +1,19 @@
+# Local Qdrant for development: `docker compose up -d`, then `hybrid-rag index`.
+services:
+  qdrant:
+    # v1.21.0 (matches qdrant-client 1.21), pinned to its multi-arch index digest.
+    image: qdrant/qdrant:v1.21.0@sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23
+    ports:
+      # REST API on this machine only. gRPC (6334) is not published: the client uses REST.
+      - "127.0.0.1:6333:6333"
+    environment:
+      # No anonymous usage statistics.
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      # A named Docker volume, not a bind mount: Qdrant warns that Windows/WSL bind
+      # mounts can lose data.
+      - qdrant-storage:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant-storage:

@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_core import PydanticUseDefault
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from hybrid_rag.embedding_models import (
     DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_MODEL_CACHE_DIR,
     EMBEDDING_MODELS,
     EmbeddingModelSpec,
     get_embedding_model,
@@ -24,6 +26,9 @@ from hybrid_rag.embedding_models import (
 
 ENV_PREFIX = "HYBRID_RAG_"
 DEFAULT_ENV_FILE = Path(".env")
+
+BM25_AVG_LEN_MEASURED = 111.18
+"""Mean BM25 length of the 1,037 default chunks' embedded_text; see docs/decisions.md."""
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -49,7 +54,7 @@ class Settings(BaseSettings):
     )
 
     # Qdrant
-    qdrant_url: str = "http://localhost:6333"
+    qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="wikipedia_cs", min_length=1)
 
@@ -73,17 +78,33 @@ class Settings(BaseSettings):
     sparse_candidates: int = Field(default=20, gt=0)
     rrf_k: int = Field(default=60, gt=0)
     top_k: int = Field(default=5, gt=0)
-    bm25_avg_len: float | None = Field(default=None, gt=0)
+
+    # Indexing
+    # BM25 average document length: the mean BM25 length of the chunks' embedded_text,
+    # measured with BM25's own tokenization. `index` re-measures it and stops if this
+    # value is more than 1% off, so change it only when the corpus or chunking changes.
+    bm25_avg_len: float = Field(default=BM25_AVG_LEN_MEASURED, gt=0)
+    # Pinned model files are downloaded here by `hybrid-rag download-models`.
+    model_cache_dir: Path = DEFAULT_MODEL_CACHE_DIR
+    # Chunks encoded and upserted per batch.
+    index_batch_size: int = Field(default=64, gt=0)
 
     # Logging
     log_level: LogLevel = "INFO"
 
-    @field_validator("qdrant_api_key", "gemini_api_key", "bm25_avg_len", mode="before")
+    @field_validator("qdrant_api_key", "gemini_api_key", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # A line like `HYBRID_RAG_GEMINI_API_KEY=` in .env means "not set".
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("bm25_avg_len", "model_cache_dir", "index_batch_size", mode="before")
+    @classmethod
+    def _blank_means_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            raise PydanticUseDefault
         return value
 
     @field_validator("log_level", mode="before")

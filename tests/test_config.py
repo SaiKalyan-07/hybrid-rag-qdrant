@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from hybrid_rag.config import ConfigError, Settings, load_settings
+from hybrid_rag.config import BM25_AVG_LEN_MEASURED, ConfigError, Settings, load_settings
 
 FAKE_GEMINI_KEY = "fake-gemini-key-for-tests-0123456789"
 FAKE_QDRANT_KEY = "fake-qdrant-key-for-tests-9876543210"
@@ -11,7 +11,7 @@ ENV_EXAMPLE = Path(__file__).resolve().parents[1] / ".env.example"
 
 def test_defaults_match_the_agreed_values() -> None:
     s = load_settings(env_file=None)
-    assert s.qdrant_url == "http://localhost:6333"
+    assert s.qdrant_url == "http://127.0.0.1:6333"
     assert s.qdrant_api_key is None
     assert s.qdrant_collection == "wikipedia_cs"
     assert s.embedding_model == "snowflake/snowflake-arctic-embed-m"
@@ -22,8 +22,22 @@ def test_defaults_match_the_agreed_values() -> None:
     assert (s.dense_candidates, s.sparse_candidates) == (20, 20)
     assert s.rrf_k == 60
     assert s.top_k == 5
-    assert s.bm25_avg_len is None
+    assert s.bm25_avg_len == BM25_AVG_LEN_MEASURED
+    assert s.model_cache_dir == Path(".cache") / "huggingface"
+    assert s.index_batch_size == 64
     assert s.gemini_api_key is None
+
+
+def test_blank_indexing_values_mean_the_default(tmp_path: Path) -> None:
+    env_file = tmp_path / "test.env"
+    env_file.write_text(
+        "HYBRID_RAG_BM25_AVG_LEN=\nHYBRID_RAG_MODEL_CACHE_DIR=\nHYBRID_RAG_INDEX_BATCH_SIZE= \n",
+        encoding="utf-8",
+    )
+    s = load_settings(env_file=env_file)
+    assert s.bm25_avg_len == BM25_AVG_LEN_MEASURED
+    assert s.model_cache_dir == Path(".cache") / "huggingface"
+    assert s.index_batch_size == 64
 
 
 def test_embedding_model_fixes_revision_vector_size_tokenizer_and_query_prefix() -> None:
