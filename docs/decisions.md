@@ -11,11 +11,15 @@ A short log of the choices made while building this project, and why.
 | Lint and format | Ruff | One fast tool for both. |
 | Tests | pytest | Standard and simple. |
 | Vector store | Qdrant, run locally in Docker | Holds dense and sparse vectors on the same point, so hybrid search needs only one collection. Settings are a URL plus an optional API key, so a hosted Qdrant can be used later without code changes. |
-| Dense embeddings | bge-small-en-v1.5 via FastEmbed, run locally | Free, small, and good enough for English text. No API key needed. |
+| Dense embeddings | snowflake-arctic-embed-m (768 dimensions) via FastEmbed, run locally, pinned to one commit | Free (Apache-2.0), runs on CPU, no API key. See Embedding model. |
 | Sparse retrieval | Qdrant BM25 sparse vectors with the IDF modifier | Exact-term matching to complement dense search. |
 | Fusion | Own Reciprocal Rank Fusion (RRF) function, constant 60, unit-tested | Simple, easy to test and to explain. |
 | LLM | Gemini Flash-Lite behind a small interface | Free tier. The interface lets another model be swapped in. |
 | Settings and CLI | pydantic-settings, Typer | Typed settings with clear errors; a small CLI with `index`, `ask` and `eval`. |
+
+## Free models and tools only
+
+Everything the project runs on is free: local embeddings (FastEmbed, no API), Qdrant's sparse BM25 vectors (no paid search service), local Docker Qdrant, and the Gemini free tier for answers. No paid API is used anywhere, so anyone can clone and run the project at no cost.
 
 ## Architecture
 
@@ -29,6 +33,7 @@ A short log of the choices made while building this project, and why.
 
 - **Dependency cooldown.** `[tool.uv] exclude-newer = "7 days"` makes uv ignore any package file uploaded in the last 7 days. This gives the community time to spot a compromised release before it reaches us. `uv.lock` stores the span (`P7D`). The cutoff moves forward when the lock is refreshed with `uv lock --upgrade`.
 - **Secret scan.** gitleaks runs as a pre-commit hook. It is widely used, keeps its own rule set, and needs no baseline file.
+- **Allowed lines.** Two lines carry a trailing `# gitleaks:allow` marker: the pinned tokenizer git blob hash in `src/hybrid_rag/embedding_models.py` and the test that checks it in `tests/test_tokens.py`. The value is a public 40-character SHA-1 of `tokenizer.json`, listed by the Hugging Face Hub, and the `generic-api-key` rule flagged it as a false positive. The marker exempts only those lines; there is no allowlist file and no change to the hook. A new pinned hash gets the marker only after checking that it is a public hash, never a key.
 - **Pinning.** Pre-commit hooks and GitHub Actions are pinned to full commit SHAs, with the release tag in a comment. Ruff and pytest run in pre-commit through `uv run --locked`, so hooks and CI use the same locked versions.
 - **Line endings.** `.gitattributes` sets `* text=auto eol=lf`, so the repository uses LF on every platform, including Windows.
 - **CI.** GitHub Actions runs `ruff check`, `ruff format --check` and `pytest` on pushes to `main` and on pull requests, with read-only permissions.
@@ -36,13 +41,13 @@ A short log of the choices made while building this project, and why.
 ## Settings and logging
 
 - **One prefix.** Every setting is an environment variable starting with `HYBRID_RAG_` (for example `HYBRID_RAG_TOP_K`), read from the environment or a `.env` file. The prefix avoids clashes with other tools' variables such as `LOG_LEVEL`. `.env.example` lists every setting with its default.
-- **Defaults are the agreed values.** Qdrant at `http://localhost:6333`, collection `wikipedia_cs`, `BAAI/bge-small-en-v1.5` embeddings, chunks of 350 tokens with 50 tokens of overlap, 20 dense and 20 BM25 candidates, RRF constant 60, top 5. The BM25 average length stays unset until indexing measures it. The default Gemini model name is checked against the official docs before generation is built.
+- **Defaults are the agreed values.** Qdrant at `http://localhost:6333`, collection `wikipedia_cs`, `snowflake/snowflake-arctic-embed-m` embeddings, chunks of 350 tokens (512 at most) with 50 tokens of overlap and merging of sibling sections under 100 tokens, 20 dense and 20 BM25 candidates, RRF constant 60, top 5. The BM25 average length stays unset until indexing measures it. The default Gemini model name is checked against the official docs before generation is built.
 - **Only the API keys can be missing.** Everything else has a default, so a fresh clone runs without a `.env`. The Qdrant key is optional because a local Docker Qdrant needs none. The Gemini key is optional at load time and checked only when an answer is generated, so indexing and retrieval evaluation work without it. A blank value counts as not set.
 - **Clear errors.** `load_settings` turns validation failures into a `ConfigError` with one line per problem, each naming the environment variable (`HYBRID_RAG_TOP_K: Input should be greater than 0`). A `HYBRID_RAG_*` name that matches no setting is reported as a likely typo. Other keys in `.env` are ignored, so the file can be shared with other tools.
 - **Secrets never printed.** Both API keys are `SecretStr`, so they show as `**********` in `repr`, `str` and JSON dumps. Error messages never include input values. The log formatter also replaces the raw key values in every line, tracebacks included, as a second layer in case a key ends up in a URL or an exception message.
 - **Logging.** Standard-library `logging` on the root logger, writing to stderr, level from `HYBRID_RAG_LOG_LEVEL`. No extra logging library.
 - **Tests are isolated.** A pytest fixture removes every `HYBRID_RAG_*` variable and runs each test in an empty temporary folder, so a developer's `.env` is never read and tests behave the same locally and in CI. Tests use obviously fake keys.
-- **Data models.** pydantic models, frozen. For now there is only `Chunk` (article, section, chunk number, text), with a stable ID built from the article and the chunk number. Other models are added in the phase that first needs them.
+- **Data models.** pydantic models, frozen. For now there is only `Chunk` (see Chunking for its fields), with a stable ID built from the article and the chunk number. Other models are added in the phase that first needs them.
 
 ## Corpus
 
@@ -74,3 +79,39 @@ A short log of the choices made while building this project, and why.
 ## Dependencies added for the corpus
 
 - **beautifulsoup4 and soupsieve, dev group only.** They are needed only to build the corpus, not at runtime. soupsieve is held below 3 with `constraint-dependencies`, so the lock keeps the reviewed 2.x release.
+
+## Embedding model
+
+- **Choice: `snowflake/snowflake-arctic-embed-m`.** A BERT-base model (about 110M parameters, 768-dimension vectors, 512-token input) trained for retrieval, licensed Apache-2.0, and in FastEmbed's list of supported models, so it runs locally on CPU with no API key. It is larger than bge-small-en-v1.5 (384 dimensions), so retrieval is expected to be better and indexing slower; both are measured, not assumed (see below).
+- **One setting, one pinned model.** `HYBRID_RAG_EMBEDDING_MODEL` names the model for both indexing and queries. Everything tied to that choice lives in one place in the code (`embedding_models.py`) and cannot be set separately: the Hugging Face repository (`Snowflake/snowflake-arctic-embed-m`) and commit (`fc74610d18462d218e312aa986ec5c8a75a98152`), the vector size, the token limit, the tokenizer file and the query prefix. An unknown model name is a settings error.
+- **The tokenizer belongs to the model.** Chunk sizes are counted with that model's own `tokenizer.json`, from the same repository and commit (711,649 bytes, git blob `3c0e6344ec45a9a6e5a621d6711baf109c2d9f87`), so a "350-token chunk" means 350 tokens to the model that encodes it. Only that one file is downloaded for chunking. Its size and git blob hash are checked after download, and a mismatch is an error. Truncation and padding are switched off, so an over-long chunk is counted at its real length. The file is cached under `.cache/huggingface/` (not committed).
+- **Query prefix (for phase 6).** Queries, and only queries, start with `Represent this sentence for searching relevant passages: `, as the model card specifies. FastEmbed does not add it, so the retrieval code must. Documents get no prefix.
+- **For phase 5.** FastEmbed's model entry has no revision, so the model is loaded from the pinned commit through `specific_model_path`. The ONNX file (`onnx/model.onnx`, about 436 MB) is downloaded only in phase 5, after its own approval. A full index of the corpus is timed; if it takes over 10 minutes, the choice of bge-small-en-v1.5 is reconsidered.
+- **For phase 8.** The model is compared with bge-small-en-v1.5 on the tuning set. If the larger model wins by one question or less, the smaller model is used: that gap is within the noise of a 20-question set and not worth the extra size and indexing time.
+- **Tests and CI never download it.** The chunker takes any token counter, and tests use a fake one (one token per word). `HF_HUB_OFFLINE=1` is set in CI and in the test fixture, so an accidental download fails instead of passing silently. A test checks that importing the chunker does not load `tokenizers` or `huggingface_hub`.
+- **Dependency: `tokenizers` 0.23.3** (runtime), which brings `huggingface-hub` 2.8.0 and 10 more packages (12 new in all, approved before install, all older than the 7-day cooldown). 0.23.3 rather than 1.x because FastEmbed 0.10.0 requires `tokenizers` below 1.0; choosing it now avoids a downgrade in phase 5.
+
+## Chunking
+
+- **Loader.** `load_articles` reads `data/articles.toml` and each article in manifest order and converts CRLF and lone CR to LF (and drops a byte-order mark), so a Windows checkout gives the same chunks. A listed file that is missing, an article file that is not listed, or a malformed entry is an error.
+- **Sections.** Articles are split at `#`, `##` and `###`. A line inside a fenced code block is never a heading, so `# run show ospf route` in a BGP console example stays code. Text before the first `##` is the lead, labelled `Introduction`. An article without headings is one section, split by paragraphs. Sections with no text of their own (a `##` followed straight by its `###` children, for example) are skipped; their titles still appear in their children's prefixes.
+- **Sizes.** Target 350 tokens per chunk, hard maximum 512 (the model's limit), overlap 50, all from settings. Every size counts the titles prefix and the model's special tokens. After chunking, every chunk is counted on its full embedded text; one over 512 stops the run with an error, nothing is truncated.
+- **Splitting.** A section that fits the target is one chunk. A longer one is cut at the coarsest boundary that works: blocks (paragraph, code block, table, list, quote), then table rows or list items, then sentences, then words. Sentence splitting never cuts inside inline code (where the corpus keeps its math), after common abbreviations such as "e.g.", or after initials such as "E. F. Codd".
+- **Whole units up to 512.** A code block, a table row or a list item stays whole even above 350, as long as its chunk fits 512. Only above that is it split: a code block at line ends into parts that each carry the opening and closing fence, a nested list item at its sub-items with its first line repeated. A split table repeats its header row in every chunk. In the corpus, 5 chunks are above 350 (three long TLS list items, one B-tree list item, one Python code block, 351 to 466 tokens) and none is above 512.
+- **Balanced splitting.** When a section needs several chunks, the chunks are filled to about equal size rather than greedily to 350, so a long section does not end in a tiny chunk.
+- **Overlap.** Within one section only, each chunk after the first starts with up to 50 tokens from the end of the previous one: whole sentences, rows or items where they fit, otherwise the last words of a sentence. Code is never repeated as overlap. Sections never overlap each other.
+- **Lead-ins.** A line that introduces what follows (a bold label such as `**Marker: 128 bits**`, a line ending in `:`, or a `Table: ...` caption) is not left at the end of a chunk: it moves to the next chunk with what it introduces, but only if that still fits the target. Otherwise it stays where it was. (A first version let a lead-in push a chunk up to the 512 limit; the first full run caught it: a paragraph, a caption and a table made a 387-token chunk.)
+- **Prefix.** The embedded text is the titles path (`Transmission Control Protocol > Protocol operation > Data transfer`), a blank line, then the chunk text. The prefix gives each chunk its context for both dense and BM25 search.
+- **Chunk fields.** Stable ID `article#0000` (article id plus the chunk's position in the article), article id, title, subject, the heading paths of the sections it covers, text, embedded text, the permanent link to the pinned revision, and its token count. The same corpus, settings and tokenizer always give the same chunks (tested).
+- **Merging short sections (decided after measuring).** Sibling sections under the same `##` heading (the `##` section's own text and its `###` children) that are shorter than `HYBRID_RAG_CHUNK_MERGE_MIN_TOKENS` are merged, in order, but only while the merged chunk fits the 350 target. Merging never crosses a `##` heading or an article, and the lead is never merged. A merged chunk's prefix stops at the shared `##` title, its text keeps the `### Title` lines, and it lists every section it covers. The threshold is **100**, chosen from a full run with the real tokenizer:
+
+  | Merge below | Chunks | Min | Median | Max | Under 50 | Under 100 | Over 512 |
+  |---|---|---|---|---|---|---|---|
+  | off | 1,098 | 17 | 243 | 466 | 20 | 117 | 0 |
+  | 50 | 1,084 | 29 | 245 | 466 | 6 | 101 | 0 |
+  | 75 | 1,063 | 29 | 247 | 466 | 6 | 74 | 0 |
+  | **100** | **1,037** | **29** | **251** | **466** | **6** | **52** | **0** |
+  | 125 | 1,023 | 29 | 256 | 466 | 6 | 55 | 0 |
+  | 150 | 1,014 | 29 | 258 | 466 | 6 | 56 | 0 |
+
+  At 100, chunks under 100 tokens fall by more than half and chunks under 50 from 20 to 6, while the largest chunk is unchanged (a merge must fit the target). Higher thresholds do not reduce small chunks further, and they put more sections into each chunk, which makes citations less precise. The 6 chunks still under 50 cannot be merged under these rules: one is a `##` section with no `###` children, one is a lead, and four have siblings too large to combine with them within 350 tokens. The original estimate of 600 to 1,000 chunks was revised to 1,040 to 1,170 in the corpus phase; the measured 1,037 (1,098 without merging) matches the revised estimate.
