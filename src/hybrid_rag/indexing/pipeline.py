@@ -1,8 +1,12 @@
-"""Index chunks into Qdrant: measure BM25's average length, encode, upsert.
+"""Index the corpus into Qdrant: load, chunk, measure BM25's average length, encode, upsert.
 
-The caller loads the articles, chunks them and builds the encoders; this module only
-needs a client, the chunks and two encoders, so tests run it with fakes and Qdrant's
-in-memory mode.
+The caller builds the chunker and the encoders, so tests run the whole pipeline with
+fakes and Qdrant's in-memory mode.
+
+Points of chunks that no longer exist (an article that shrank) are deleted, but only
+as the very last step: after the corpus loaded completely, every article listed in the
+manifest produced chunks, and every upsert succeeded. Any error before that raises,
+so nothing is deleted.
 """
 
 from __future__ import annotations
@@ -11,11 +15,14 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from qdrant_client import QdrantClient
 
 from hybrid_rag import store
 from hybrid_rag.encoders import DenseEncoder, SparseEncoder
+from hybrid_rag.indexing.chunker import Chunker
+from hybrid_rag.indexing.loader import load_articles
 from hybrid_rag.models import Chunk
 
 log = logging.getLogger(__name__)
@@ -25,7 +32,7 @@ AVG_LEN_TOLERANCE = 0.01
 
 
 class IndexingError(Exception):
-    """Indexing cannot go ahead with the current settings."""
+    """Indexing cannot go ahead with the current corpus or settings."""
 
 
 @dataclass(frozen=True)
@@ -54,11 +61,28 @@ def check_avg_len(measured: float, configured: float) -> None:
         )
 
 
+def check_complete(chunks: Sequence[Chunk], article_ids: Sequence[str]) -> None:
+    """Every listed article has chunks, and every chunk belongs to a listed article."""
+    if not article_ids:
+        raise IndexingError("the corpus lists no articles")
+    with_chunks = {chunk.article_id for chunk in chunks}
+    missing = [a for a in article_ids if a not in with_chunks]
+    if missing:
+        raise IndexingError(f"no chunks for article(s): {', '.join(missing)}")
+    unknown = sorted(with_chunks - set(article_ids))
+    if unknown:
+        raise IndexingError(f"chunks for article(s) not in the corpus: {', '.join(unknown)}")
+    ids = [chunk.chunk_id for chunk in chunks]
+    if len(set(ids)) != len(ids):
+        raise IndexingError("chunk IDs are not unique")
+
+
 def index_chunks(
     client: QdrantClient,
     collection: str,
     chunks: Sequence[Chunk],
     *,
+    article_ids: Sequence[str],
     dense: DenseEncoder,
     sparse: SparseEncoder,
     vector_size: int,
@@ -66,11 +90,13 @@ def index_chunks(
     batch_size: int = 64,
     rebuild: bool = False,
 ) -> IndexResult:
-    """Upsert every chunk, delete points of chunks that no longer exist, count."""
+    """Upsert every chunk, then delete points of chunks that no longer exist, then count.
+
+    `article_ids` lists every article of the corpus; each must have chunks. All checks
+    run before the collection is touched.
+    """
     started = time.perf_counter()
-    ids = [chunk.chunk_id for chunk in chunks]
-    if len(set(ids)) != len(ids):
-        raise IndexingError("chunk IDs are not unique")
+    check_complete(chunks, article_ids)
     measured = measure_avg_len(chunks, sparse.document_length)
     check_avg_len(measured, sparse.avg_len)
     if info.bm25_avg_len != sparse.avg_len:
@@ -89,7 +115,11 @@ def index_chunks(
             info,
         )
         log.info("indexed %d/%d chunks", start + len(batch), len(chunks))
-    stale = store.delete_other_points(client, collection, (store.point_id(i) for i in ids))
+
+    # Reached only when every upsert above succeeded.
+    keep = [store.point_id(chunk.chunk_id) for chunk in chunks]
+    stale = store.delete_other_points(client, collection, keep)
+    log.info("deleted %d stale point(s) of chunks that no longer exist", stale)
     points = store.count_points(client, collection)
     if points != len(chunks):
         raise IndexingError(f"collection holds {points} points after indexing {len(chunks)}")
@@ -100,4 +130,38 @@ def index_chunks(
         created=created,
         measured_avg_len=measured,
         seconds=time.perf_counter() - started,
+    )
+
+
+def index_corpus(
+    client: QdrantClient,
+    collection: str,
+    data_dir: Path,
+    chunker: Chunker,
+    *,
+    dense: DenseEncoder,
+    sparse: SparseEncoder,
+    vector_size: int,
+    info: store.IndexInfo,
+    batch_size: int = 64,
+    rebuild: bool = False,
+) -> IndexResult:
+    """Load every article in `data_dir/articles.toml`, chunk them all, then index.
+
+    A missing or unlisted article file raises CorpusError before anything is written.
+    """
+    articles = load_articles(data_dir)
+    chunks = chunker.chunk_articles(articles)
+    log.info("chunked %d articles into %d chunks", len(articles), len(chunks))
+    return index_chunks(
+        client,
+        collection,
+        chunks,
+        article_ids=[article.id for article in articles],
+        dense=dense,
+        sparse=sparse,
+        vector_size=vector_size,
+        info=info,
+        batch_size=batch_size,
+        rebuild=rebuild,
     )

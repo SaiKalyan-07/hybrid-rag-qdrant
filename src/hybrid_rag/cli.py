@@ -72,8 +72,8 @@ def index(
     os.environ["HF_HUB_OFFLINE"] = "1"
     from hybrid_rag.encoders import FastEmbedBm25Encoder, FastEmbedDenseEncoder
     from hybrid_rag.indexing.chunker import Chunker, ChunkingError, ChunkingParams
-    from hybrid_rag.indexing.loader import CorpusError, load_articles
-    from hybrid_rag.indexing.pipeline import IndexingError, index_chunks
+    from hybrid_rag.indexing.loader import CorpusError
+    from hybrid_rag.indexing.pipeline import IndexingError, index_corpus
     from hybrid_rag.indexing.tokens import HFTokenCounter
     from hybrid_rag.model_files import ModelFileError, verified_model_dir
     from hybrid_rag.store import IndexInfo, StoreError, connect
@@ -88,11 +88,7 @@ def index(
         bm25_dir = verified_model_dir(BM25, settings.model_cache_dir)
 
         counter = HFTokenCounter(dense_dir / spec.tokenizer_file)
-        chunks = Chunker(counter, ChunkingParams.from_settings(settings)).chunk_articles(
-            load_articles(data_dir)
-        )
-        log.info("chunked the corpus into %d chunks", len(chunks))
-
+        chunker = Chunker(counter, ChunkingParams.from_settings(settings))
         sparse = FastEmbedBm25Encoder(BM25, bm25_dir, settings.bm25_avg_len)
         dense = FastEmbedDenseEncoder(spec, dense_dir)
         info = IndexInfo(
@@ -102,10 +98,11 @@ def index(
             bm25_revision=BM25.revision,
             bm25_avg_len=settings.bm25_avg_len,
         )
-        result = index_chunks(
+        result = index_corpus(
             client,
             settings.qdrant_collection,
-            chunks,
+            data_dir,
+            chunker,
             dense=dense,
             sparse=sparse,
             vector_size=spec.vector_size,
