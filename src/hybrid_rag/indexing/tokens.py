@@ -13,12 +13,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from hybrid_rag.embedding_models import EmbeddingModelSpec
+from hybrid_rag.embedding_models import DEFAULT_MODEL_CACHE_DIR, EmbeddingModelSpec
 
 if TYPE_CHECKING:
     from tokenizers import Tokenizer
 
-DEFAULT_CACHE_DIR = Path(".cache") / "huggingface"
+DEFAULT_CACHE_DIR = DEFAULT_MODEL_CACHE_DIR
 
 
 class TokenCounter(Protocol):
