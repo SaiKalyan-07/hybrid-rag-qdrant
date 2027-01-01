@@ -1,3 +1,4 @@
+import re
 import socket
 
 import pytest
@@ -9,18 +10,27 @@ from hybrid_rag.cli import app
 
 runner = CliRunner()
 
+# Typer's Rich help is coloured when it thinks it runs in CI (GITHUB_ACTIONS, FORCE_COLOR),
+# and the escape codes can split words such as "--rebuild". Compare plain text only.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def plain(text: str) -> str:
+    return _ANSI_ESCAPE.sub("", text)
+
 
 def test_help_lists_the_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "index" in result.output
-    assert "download-models" in result.output
+    output = plain(result.output)
+    assert "index" in output
+    assert "download-models" in output
 
 
 def test_index_help_shows_rebuild() -> None:
     result = runner.invoke(app, ["index", "--help"])
     assert result.exit_code == 0
-    assert "--rebuild" in result.output
+    assert "--rebuild" in plain(result.output)
 
 
 def test_index_fails_clearly_when_qdrant_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
